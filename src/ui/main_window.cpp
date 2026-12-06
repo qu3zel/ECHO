@@ -676,9 +676,6 @@ void MainWindow::PaintTitleBar(Graphics& g, float w, bool recordHits) {
     g.DrawRoundRect(langRc, 4.0f, Color::Lerp(kSeam, kSeamHi, lt), 1.0f);
     g.DrawText(lang_ == Lang::Tr ? L"TR" : L"EN", langRc, kOrange, 10.5f, Weight::Bold, Align::Center, VAlign::Center, true);
     AddHit(recordHits, "lang", langRc);
-
-    std::wstring hzTxt = std::to_wstring((int)(RefreshHz() + 0.5f)) + L" Hz";
-    g.DrawText(hzTxt, {langRc.x - 66.0f, 9.0f, 56.0f, 24.0f}, kTextDim, 10.0f, Weight::Medium, Align::Right, VAlign::Center, true);
 }
 
 void MainWindow::PaintRackStrip(Graphics& g, Rect area, bool recordHits) {
@@ -1003,13 +1000,13 @@ void MainWindow::PaintQuickTour(Graphics& g, float w, float h, bool recordHits) 
             break;
         case 2:
             title = Tr(L"03 / 04  —  Dikey Konsol Faderları & Canlı VU", L"03 / 04  —  Vertical Console Faders & Live VU");
-            body = Tr(L"Her uygulama kendi dikey fader şeridine ve ekran hızınızla uyumlu LED seviye ölçerine sahiptir. PIN ile ses seviyesini kalıcı yapın, PRI/DUCK/NRM rolünü tek tıkla değiştirin.",
-                      L"Each active app gets a vertical studio fader and monitor-Hz ballistic LED meter. Click PIN to remember volumes across launches and cycle PRI/DUCK/NRM roles in one click.");
+            body = Tr(L"Her uygulama kendi dikey fader şeridine ve canlı LED seviye ölçerine sahiptir. PIN ile ses seviyesini kalıcı yapın, PRI/DUCK/NRM rolünü tek tıkla değiştirin.",
+                      L"Each active app gets a vertical studio fader and live ballistic LED meter. Click PIN to remember volumes across launches and cycle PRI/DUCK/NRM roles in one click.");
             break;
         default:
-            title = Tr(L"04 / 04  —  Sistem Tepsisi & Ekran Hz Uyumlu", L"04 / 04  —  System Tray & Monitor-Hz Smooth");
-            body = Tr(L"Pencereyi kapattığınızda ECHO sistem tepsisinde çalışmaya devam eder. Tüm fader ve VU animasyonları ekran tazeleme hızınıza (60–360 Hz) otomatik uyum sağlar.",
-                      L"Closing the window minimizes ECHO quietly to the System Tray. All fader, switch, and VU animations adapt to your display's refresh rate (60–360 Hz) and idle at 0% CPU.");
+            title = Tr(L"04 / 04  —  Sistem Tepsisi, Dil & Ölçekleme", L"04 / 04  —  System Tray, Language & Scale");
+            body = Tr(L"Pencereyi kapattığınızda ECHO sistem tepsisinde çalışmaya devam eder. Üst çubuktan TR/EN dilini ve %80–%130 ölçeğini dilediğiniz zaman ayarlayabilirsiniz.",
+                      L"Closing the window minimizes ECHO quietly to the System Tray so Auto-Ducking and your mic hotkey stay active. Switch TR/EN and 80%–130% scale from the top bar.");
             break;
     }
 
