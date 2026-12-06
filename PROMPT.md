@@ -28,14 +28,14 @@ Bu doküman, **ECHO** (Native Windows Per-App Audio Mixer, Auto-Ducker & Mic Sen
 >    - Sıfır bağımlılıklı UTF-8 JSON ayrıştırıcı/yazıcı + `%LOCALAPPDATA%\ECHO\config.json` atomik kaydetme (geçici dosya + `MoveFileExW`).
 >    - Uygulama rolleri, "Hatırla / Pin Vol" ses seviyeleri, kısma oranı, dil (`auto`/`tr`/`en`), UI ölçeği (`0.80`–`1.30`), global mikrofon kısayol ön ayarı ve yüzen gösterge konumu kalıcı olarak saklanır.
 >
-> ### 3. Tasarım, Yüzen Gösterge & Sistem Tepsisi (`src/ui/`)
-> - **Estetik Kimlik — *Midnight Cyan / Acoustic Studio*:** Koyu stüdyo arduvazı (`#090C11` / `#121823` / `#171F2E`), elektrik camgöbeği (`#38BDF8`), stüdyo turkuazı (`#2DD4BF`), canlı mikrofon zümrütü (`#22C55E`), sessiz mikrofon kırmızısı (`#EF4444`) ve kısma aktif kehribarı (`#F59E0B`).
-> - **Yüzen Mikrofon Nöbetçisi (`mic_pill.{h,cpp}`):** `WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE` ile odak çalmayan, ekranda sürüklenebilen, canlı 4 çubuklu seviye ölçerli ve tek tıkla mikrofon susturan kompakt gösterge kapsülü.
-> - **Global Kısayol & Sistem Tepsisi:** `RegisterHotKey` (`Ctrl+Alt+M`, `Ctrl+Shift+M`, `Alt+M`, `F9` döngülü ön ayarlar) ile tam ekran oyun/toplantı içinden anında mikrofon susturma; `Shell_NotifyIconW` sistem tepsisi ikonu + sağ tık menüsü + tek örnek (`CreateMutexW`) koruması.
-> - **Ana Mikser Konsolu (`main_window.{h,cpp}`):**
->   - Sol stüdyo rayında Mikrofon Nöbetçisi kartı, Otomatik Ses Kısma kartı (canlı `ARMED`/`DUCKING` rozeti + hedef kısma kaydırıcısı) ve Ana Çıkış kartı.
->   - Ana alanda gerçek `.exe` ikonlu, canlı pik metreli, etkileşimli ses kaydırıcılı, `ÖNCELİK`/`KISILIR`/`NORMAL` rol döngülü, `Hatırla (Pin Vol)` ve `Sustur` butonlu kaydırılabilir uygulama şeritleri.
->   - `TR/EN` dil geçişi, `%80–%130` canlı UI ölçekleme, 4 adımlı etkileşimli Hızlı Tur (`?`), özel 6 çözünürlüklü `res/echo.ico`.
+> ### 3. Tasarım, Ekran-Hz Uyumlu Balistik VU & Donanım Konsolu (`src/ui/`)
+> - **Özgün Estetik Kimlik — *Dieter Rams / Analog Studio Mixing Console*:** Klişe AI koyu lacivert/neon kart görünümü yerine mat toz-boya stüdyo kasası (`#141517` / `#1B1D20` / `#0F1012`), 1px donanım birleşimleri (`#2A2D33`), ipek baskı kırık beyaz etiketler (`#E8E6E1`), Braun sinyal turuncusu (`#E86A2C`), fosfor nane yeşili (`#34C77B`), sıcak pirinç (`#C8A252`) ve kırmızı tepe kırpma (`#D94343`).
+> - **Ekran Tazeleme Hızına (60–360 Hz) Kilitli Animasyonlar:** `D2D1_PRESENT_OPTIONS_NONE` DWM VSync güdümlü `WM_PAINT` + `QueryPerformanceCounter` ile balistik 16 segmentli LED VU metreler (hızlı atak, yumuşak düşüş, yerçekimli tepe tutma ışığı), pürüzsüz fader hareketleri, yaylı anahtarlar ve yatay kinetik konsol kaydırma — durgunlukta %0 CPU.
+> - **Gerçek Donanım Konsolu Yerleşimi:**
+>   - Üst 3 modüllü donanım rafı: **Mikrofon Nöbetçisi** (canlı LED + 16 segmentli yatay VU + `LIVE/MUTED` basma anahtarı + kısayol çipi + Yüzen Gösterge anahtarı), **Auto-Ducker** (`ARMED/DUCKING` rozeti + işlenmiş yatay fader + Auto-Duck & Hafıza anahtarları), **Ana Çıkış Veriyolu** (16 segmentli VU + fader + Sustur).
+>   - Ana konsol masası: Yan yana **gerçek dikey donanım kanal şeritleri** (gerçek `.exe` ikonu, `PRI`/`DUCK`/`NRM` + `PIN` butonları, ölçek çizgili dikey fader rayı + işlenmiş fader başlığı + fare tekerleğiyle hassas ayar + 16 segmentli dikey LED VU metre + alt sayısal gösterge + kırmızı LED'li `MUTE` butonu).
+> - **Yüzen Mikrofon Nöbetçisi (`mic_pill.{h,cpp}`):** Aynı mat donanım estetiğinde, odak çalmayan (`WS_EX_NOACTIVATE`), çoklu monitör negatif koordinat destekli, 5-LED balistik göstergeli kapsül.
+> - **Global Kısayol & Sistem Tepsisi:** `RegisterHotKey` (`Ctrl+Alt+M`, `Ctrl+Shift+M`, `Alt+M`, `F9`), `Shell_NotifyIconW` (`TaskbarCreated` dayanıklı), `WM_ENDSESSION` ses geri yükleme ve tek örnek (`CreateMutexW`) koruması.
 >
 > ### 4. Headless CLI & Doğrulama (`src/main.cpp`, `src/core/selftest.cpp`)
 > - `ECHO.exe` → GUI + Sistem Tepsisi + Yüzen Mikrofon Göstergesi.

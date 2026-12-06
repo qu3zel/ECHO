@@ -102,7 +102,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int nCmdShow) {
     // Single-instance guard so tray & hotkeys never collide
     HANDLE hMutex = CreateMutexW(nullptr, TRUE, L"Local\\qu3zel_ECHO_SingleInstance_V1");
     if (hMutex && GetLastError() == ERROR_ALREADY_EXISTS) {
-        HWND existing = FindWindowW(L"ECHO_FramelessWindow_V1", L"ECHO — Audio Mixer & Mic Sentinel");
+        HWND existing = FindWindowW(L"ECHO_FramelessWindow_V2", L"ECHO — Audio Mixer & Mic Sentinel");
         if (existing) {
             ShowWindow(existing, IsIconic(existing) ? SW_RESTORE : SW_SHOW);
             SetForegroundWindow(existing);
@@ -126,12 +126,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int nCmdShow) {
         }
         win.Initialize();
         win.Show(nCmdShow);
-
-        MSG msg{};
-        while (GetMessageW(&msg, nullptr, 0, 0) > 0) {
-            TranslateMessage(&msg);
-            DispatchMessageW(&msg);
-        }
+        echo::ui::Engine::Get().RunMessageLoop();
     }
 
     echo::ui::Engine::Get().Shutdown();

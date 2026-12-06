@@ -1,4 +1,4 @@
-// ECHO — Direct2D / DirectWrite / WIC rendering engine implementation.
+// ECHO — Direct2D / DirectWrite / WIC rendering engine + true DWM VSync monitor-Hz animation loop.
 #include "d2d_renderer.h"
 #include <windowsx.h>
 #include <algorithm>
@@ -15,6 +15,53 @@
 #endif
 
 namespace echo { namespace ui {
+
+namespace {
+float QueryWindowDpi(HWND hwnd) {
+    if (hwnd) {
+        HMODULE user32 = GetModuleHandleW(L"user32.dll");
+        if (user32) {
+            using Fn = UINT(WINAPI*)(HWND);
+            auto fn = reinterpret_cast<Fn>(reinterpret_cast<void*>(GetProcAddress(user32, "GetDpiForWindow")));
+            if (fn) {
+                UINT d = fn(hwnd);
+                if (d >= 48) return (float)d;
+            }
+        }
+    }
+    HDC hdc = GetDC(nullptr);
+    float d = hdc ? (float)GetDeviceCaps(hdc, LOGPIXELSX) : 96.0f;
+    if (hdc) ReleaseDC(nullptr, hdc);
+    return d;
+}
+}
+
+float QueryMonitorRefreshHz(HWND hwnd) {
+    float hz = 0.0f;
+    HMONITOR mon = hwnd ? MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST)
+                        : MonitorFromPoint(POINT{0, 0}, MONITOR_DEFAULTTOPRIMARY);
+    if (mon) {
+        MONITORINFOEXW mi{};
+        mi.cbSize = sizeof(mi);
+        if (GetMonitorInfoW(mon, &mi)) {
+            DEVMODEW dm{};
+            dm.dmSize = sizeof(dm);
+            if (EnumDisplaySettingsW(mi.szDevice, ENUM_CURRENT_SETTINGS, &dm) && dm.dmDisplayFrequency >= 30) {
+                hz = (float)dm.dmDisplayFrequency;
+            }
+        }
+    }
+    if (hz < 30.0f) {
+        DWM_TIMING_INFO ti{};
+        ti.cbSize = sizeof(ti);
+        if (SUCCEEDED(DwmGetCompositionTimingInfo(nullptr, &ti)) && ti.rateRefresh.uiDenominator > 0) {
+            float dwmHz = (float)ti.rateRefresh.uiNumerator / (float)ti.rateRefresh.uiDenominator;
+            if (dwmHz >= 30.0f && dwmHz <= 480.0f) hz = dwmHz;
+        }
+    }
+    if (!std::isfinite(hz) || hz < 30.0f) return 60.0f;
+    return std::min(360.0f, hz);
+}
 
 Engine& Engine::Get() {
     static Engine inst;
@@ -46,7 +93,48 @@ bool Engine::Init() {
     return true;
 }
 
+void Engine::RegisterAnimatedWindow(FramelessWindow* w) {
+    if (!w) return;
+    if (std::find(animWindows_.begin(), animWindows_.end(), w) == animWindows_.end()) {
+        animWindows_.push_back(w);
+    }
+}
+
+void Engine::UnregisterAnimatedWindow(FramelessWindow* w) {
+    animWindows_.erase(std::remove(animWindows_.begin(), animWindows_.end(), w), animWindows_.end());
+}
+
+void Engine::TickAnimatedWindows() {
+    auto snapshot = animWindows_;
+    for (FramelessWindow* w : snapshot) {
+        if (std::find(animWindows_.begin(), animWindows_.end(), w) == animWindows_.end()) continue;
+        if (!w->StepAnimationFrame()) UnregisterAnimatedWindow(w);
+    }
+}
+
+void Engine::RunMessageLoop() {
+    MSG msg{};
+    for (;;) {
+        if (!HasAnimatedWindows()) {
+            BOOL r = GetMessageW(&msg, nullptr, 0, 0);
+            if (r <= 0) break;
+            TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        } else {
+            while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {
+                if (msg.message == WM_QUIT) return;
+                TranslateMessage(&msg);
+                DispatchMessageW(&msg);
+            }
+            if (!HasAnimatedWindows()) continue;
+            if (FAILED(DwmFlush())) Sleep(8);
+            TickAnimatedWindows();
+        }
+    }
+}
+
 void Engine::Shutdown() {
+    animWindows_.clear();
     for (auto& kv : formats_) if (kv.second) kv.second->Release();
     formats_.clear();
     if (wic_) { wic_->Release(); wic_ = nullptr; }
@@ -129,9 +217,7 @@ Graphics::Graphics(ID2D1RenderTarget* rt) : rt_(rt) {
     if (rt_) rt_->CreateSolidColorBrush(D2D1::ColorF(1, 1, 1, 1), &brush_);
 }
 
-Graphics::~Graphics() {
-    if (brush_) brush_->Release();
-}
+Graphics::~Graphics() { if (brush_) brush_->Release(); }
 
 ID2D1SolidColorBrush* Graphics::Solid(Color c) {
     if (brush_) brush_->SetColor(c.ToD2D());
@@ -142,6 +228,12 @@ void Graphics::Clear(Color c) { if (rt_) rt_->Clear(c.ToD2D()); }
 
 void Graphics::FillRect(Rect r, Color c) {
     if (rt_ && brush_ && r.w > 0 && r.h > 0) rt_->FillRectangle(r.ToD2D(), Solid(c));
+}
+
+void Graphics::DrawRect(Rect r, Color c, float stroke) {
+    if (!rt_ || !brush_ || r.w <= 0 || r.h <= 0) return;
+    Rect half = r.Inset(stroke * 0.5f);
+    rt_->DrawRectangle(half.ToD2D(), Solid(c), stroke);
 }
 
 void Graphics::FillRoundRect(Rect r, float radius, Color c) {
@@ -268,12 +360,62 @@ bool Graphics::RenderToPng(const std::wstring& path, int widthPx, int heightPx,
 // ============================================================================
 // FramelessWindow
 // ============================================================================
-static const wchar_t* kWndClass = L"ECHO_FramelessWindow_V1";
+static const wchar_t* kWndClass = L"ECHO_FramelessWindow_V2";
 
-FramelessWindow::FramelessWindow() = default;
+FramelessWindow::FramelessWindow() {
+    QueryPerformanceFrequency(&qpcFreq_);
+}
+
 FramelessWindow::~FramelessWindow() {
+    StopAnimationLoop();
     if (rt_) { rt_->Release(); rt_ = nullptr; }
     if (hwnd_) DestroyWindow(hwnd_);
+}
+
+void FramelessWindow::RefreshMonitorHz() {
+    lastMonitor_ = hwnd_ ? MonitorFromWindow(hwnd_, MONITOR_DEFAULTTONEAREST) : nullptr;
+    float next = QueryMonitorRefreshHz(hwnd_);
+    if (fabsf(next - refreshHz_) > 0.5f) {
+        refreshHz_ = next;
+    }
+}
+
+void FramelessWindow::RequestAnimation() {
+    if (!hwnd_) return;
+    if (!animActive_) {
+        animActive_ = true;
+        QueryPerformanceCounter(&lastAnimQpc_);
+        Engine::Get().RegisterAnimatedWindow(this);
+    }
+}
+
+void FramelessWindow::StopAnimationLoop() {
+    if (animActive_) {
+        animActive_ = false;
+        Engine::Get().UnregisterAnimatedWindow(this);
+    }
+}
+
+bool FramelessWindow::StepAnimationFrame() {
+    if (!animActive_ || !hwnd_ || !IsWindow(hwnd_)) {
+        animActive_ = false;
+        return false;
+    }
+    if (IsIconic(hwnd_) || !IsWindowVisible(hwnd_)) {
+        animActive_ = false;
+        return false;
+    }
+    LARGE_INTEGER now{};
+    QueryPerformanceCounter(&now);
+    float dt = qpcFreq_.QuadPart > 0
+        ? (float)((double)(now.QuadPart - lastAnimQpc_.QuadPart) / (double)qpcFreq_.QuadPart)
+        : (1.0f / std::max(30.0f, refreshHz_));
+    lastAnimQpc_ = now;
+    dt = std::max(0.001f, std::min(0.05f, dt));
+    bool more = OnAnimate(dt);
+    Paint();
+    if (!more) animActive_ = false;
+    return more;
 }
 
 bool FramelessWindow::Create(const std::wstring& title, int widthDip, int heightDip,
@@ -298,14 +440,16 @@ bool FramelessWindow::Create(const std::wstring& title, int widthDip, int height
         registered = true;
     }
 
-    HDC hdc = GetDC(nullptr);
-    dpi_ = hdc ? (float)GetDeviceCaps(hdc, LOGPIXELSX) : 96.0f;
-    if (hdc) ReleaseDC(nullptr, hdc);
+    dpi_ = QueryWindowDpi(owner);
 
     int pxW = FromDip((float)widthDip);
     int pxH = FromDip((float)heightDip);
     RECT wa{};
-    SystemParametersInfoW(SPI_GETWORKAREA, 0, &wa, 0);
+    HMONITOR initMon = owner ? MonitorFromWindow(owner, MONITOR_DEFAULTTONEAREST)
+                             : MonitorFromPoint(POINT{0, 0}, MONITOR_DEFAULTTOPRIMARY);
+    MONITORINFO mi{sizeof(mi)};
+    if (initMon && GetMonitorInfoW(initMon, &mi)) wa = mi.rcWork;
+    else SystemParametersInfoW(SPI_GETWORKAREA, 0, &wa, 0);
     int x = wa.left + ((wa.right - wa.left) - pxW) / 2;
     int y = wa.top + ((wa.bottom - wa.top) - pxH) / 2;
     if (toolTopmost) {
@@ -314,8 +458,8 @@ bool FramelessWindow::Create(const std::wstring& title, int widthDip, int height
     } else if (owner && IsWindow(owner)) {
         RECT or_{};
         GetWindowRect(owner, &or_);
-        x = or_.left + ((or_.right - or_.left) - pxW) / 2;
-        y = or_.top + ((or_.bottom - or_.top) - pxH) / 2;
+        x = std::max<int>(wa.left, std::min<int>(wa.right - pxW, or_.left + ((or_.right - or_.left) - pxW) / 2));
+        y = std::max<int>(wa.top, std::min<int>(wa.bottom - pxH, or_.top + ((or_.bottom - or_.top) - pxH) / 2));
     }
 
     DWORD style = WS_POPUP;
@@ -337,6 +481,7 @@ bool FramelessWindow::Create(const std::wstring& title, int widthDip, int height
         MARGINS m = {0, 0, 0, 1};
         DwmExtendFrameIntoClientArea(hwnd_, &m);
     }
+    RefreshMonitorHz();
     UpdateLogicalSize();
     return true;
 }
@@ -368,10 +513,8 @@ void FramelessWindow::SetUiScale(float s) {
     if (hwnd_ && resizable_ && !IsZoomed(hwnd_)) {
         RECT rc{};
         GetWindowRect(hwnd_, &rc);
-        int curW = rc.right - rc.left;
-        int curH = rc.bottom - rc.top;
-        int needW = FromDip((float)minW_);
-        int needH = FromDip((float)minH_);
+        int curW = rc.right - rc.left, curH = rc.bottom - rc.top;
+        int needW = FromDip((float)minW_), needH = FromDip((float)minH_);
         if (curW < needW || curH < needH) {
             HMONITOR mon = MonitorFromWindow(hwnd_, MONITOR_DEFAULTTONEAREST);
             MONITORINFO mi{sizeof(mi)};
@@ -380,9 +523,10 @@ void FramelessWindow::SetUiScale(float s) {
                 maxW = mi.rcWork.right - mi.rcWork.left;
                 maxH = mi.rcWork.bottom - mi.rcWork.top;
             }
-            int newW = std::min(maxW, std::max(curW, needW));
-            int newH = std::min(maxH, std::max(curH, needH));
-            SetWindowPos(hwnd_, nullptr, 0, 0, newW, newH, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+            SetWindowPos(hwnd_, nullptr, 0, 0,
+                         std::min(maxW, std::max(curW, needW)),
+                         std::min(maxH, std::max(curH, needH)),
+                         SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
         }
     }
     UpdateLogicalSize();
@@ -414,13 +558,25 @@ int FramelessWindow::RunModal(HWND owner) {
     bool gotQuit = false;
     int quitCode = 0;
     while (hwnd_ && IsWindow(hwnd_)) {
-        BOOL r = GetMessageW(&msg, nullptr, 0, 0);
-        if (r <= 0) {
-            if (r == 0) { gotQuit = true; quitCode = (int)msg.wParam; }
-            break;
+        if (!Engine::Get().HasAnimatedWindows()) {
+            BOOL r = GetMessageW(&msg, nullptr, 0, 0);
+            if (r <= 0) {
+                if (r == 0) { gotQuit = true; quitCode = (int)msg.wParam; }
+                break;
+            }
+            TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        } else {
+            while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {
+                if (msg.message == WM_QUIT) { gotQuit = true; quitCode = (int)msg.wParam; break; }
+                TranslateMessage(&msg);
+                DispatchMessageW(&msg);
+            }
+            if (gotQuit || !hwnd_ || !IsWindow(hwnd_)) break;
+            if (!Engine::Get().HasAnimatedWindows()) continue;
+            if (FAILED(DwmFlush())) Sleep(8);
+            Engine::Get().TickAnimatedWindows();
         }
-        TranslateMessage(&msg);
-        DispatchMessageW(&msg);
     }
     if (hwnd_ && IsWindow(hwnd_)) DestroyWindow(hwnd_);
     if (modalOwner_ && IsWindow(modalOwner_)) {
@@ -443,7 +599,9 @@ bool FramelessWindow::EnsureRenderTarget() {
     D2D1_RENDER_TARGET_PROPERTIES rtp = D2D1::RenderTargetProperties();
     rtp.dpiX = dpi_ * uiScale_;
     rtp.dpiY = dpi_ * uiScale_;
-    D2D1_HWND_RENDER_TARGET_PROPERTIES hp = D2D1::HwndRenderTargetProperties(hwnd_, D2D1::SizeU(w, h));
+    // DwmFlush() handles thread-wide monitor VSync so MainWindow + MicPill both animate at full Hz!
+    D2D1_HWND_RENDER_TARGET_PROPERTIES hp = D2D1::HwndRenderTargetProperties(
+        hwnd_, D2D1::SizeU(w, h), D2D1_PRESENT_OPTIONS_IMMEDIATELY);
     if (FAILED(Engine::Get().D2D()->CreateHwndRenderTarget(rtp, hp, &rt_)) || !rt_) return false;
     rt_->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_CLEARTYPE);
     return true;
@@ -512,8 +670,16 @@ LRESULT FramelessWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp
         case WM_GETMINMAXINFO:
             if (resizable_) {
                 auto* mmi = reinterpret_cast<MINMAXINFO*>(lp);
-                mmi->ptMinTrackSize.x = FromDip((float)minW_);
-                mmi->ptMinTrackSize.y = FromDip((float)minH_);
+                int minPxW = FromDip((float)minW_);
+                int minPxH = FromDip((float)minH_);
+                HMONITOR mon = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+                MONITORINFO mi{sizeof(mi)};
+                if (mon && GetMonitorInfoW(mon, &mi)) {
+                    minPxW = std::min<int>(minPxW, std::max<int>(320, mi.rcWork.right - mi.rcWork.left));
+                    minPxH = std::min<int>(minPxH, std::max<int>(240, mi.rcWork.bottom - mi.rcWork.top));
+                }
+                mmi->ptMinTrackSize.x = minPxW;
+                mmi->ptMinTrackSize.y = minPxH;
             }
             return 0;
         case WM_NCHITTEST: {
@@ -535,17 +701,30 @@ LRESULT FramelessWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp
             }
             POINT cpt = pt;
             ScreenToClient(hwnd, &cpt);
-            float lx = ToDip(cpt.x);
-            float ly = ToDip(cpt.y);
+            float lx = ToDip(cpt.x), ly = ToDip(cpt.y);
             if (ly >= 0 && ly < captionH_ && !OnIsInteractiveCaptionPoint(lx, ly)) return HTCAPTION;
             return HTCLIENT;
         }
+        case WM_MOVE: {
+            HMONITOR curMon = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+            if (curMon != lastMonitor_) {
+                RefreshMonitorHz();
+                Invalidate();
+            }
+            return 0;
+        }
+        case WM_DISPLAYCHANGE:
+        case WM_EXITSIZEMOVE:
+            RefreshMonitorHz();
+            Invalidate();
+            return 0;
         case WM_DPICHANGED: {
             dpi_ = (float)HIWORD(wp);
             if (rt_) rt_->SetDpi(dpi_ * uiScale_, dpi_ * uiScale_);
             auto* r = reinterpret_cast<RECT*>(lp);
             SetWindowPos(hwnd, nullptr, r->left, r->top, r->right - r->left, r->bottom - r->top,
                          SWP_NOZORDER | SWP_NOACTIVATE);
+            RefreshMonitorHz();
             UpdateLogicalSize();
             OnResize(logicalW_, logicalH_);
             Invalidate();
@@ -610,6 +789,13 @@ LRESULT FramelessWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp
             OnMouseWheel(ToDip(pt.x), ToDip(pt.y), delta);
             return 0;
         }
+        case WM_MOUSEHWHEEL: {
+            POINT pt{GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
+            ScreenToClient(hwnd, &pt);
+            float delta = -(float)GET_WHEEL_DELTA_WPARAM(wp) / (float)WHEEL_DELTA;
+            OnMouseWheel(ToDip(pt.x), ToDip(pt.y), delta);
+            return 0;
+        }
         case WM_KEYDOWN:
             OnKeyDown((UINT)wp);
             return 0;
@@ -620,6 +806,7 @@ LRESULT FramelessWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp
             if (OnCloseRequested()) DestroyWindow(hwnd);
             return 0;
         case WM_DESTROY:
+            StopAnimationLoop();
             OnDestroy();
             if (modalOwner_ && IsWindow(modalOwner_)) {
                 EnableWindow(modalOwner_, TRUE);

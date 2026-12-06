@@ -1,4 +1,4 @@
-// ECHO — main Direct2D Acoustic Studio window (per-app mixer, auto-ducker, mic sentinel, tray).
+// ECHO — main Direct2D window (Dieter Rams / Analog Studio Mixing Console + Hz-synced animations).
 #pragma once
 #include "d2d_renderer.h"
 #include "mic_pill.h"
@@ -20,6 +20,7 @@ public:
 
 protected:
     void OnPaint(Graphics& g) override;
+    bool OnAnimate(float dt) override;
     void OnMouseMove(float x, float y) override;
     void OnMouseLeave() override;
     void OnMouseDown(float x, float y, int btn) override;
@@ -38,26 +39,44 @@ private:
     struct HitItem {
         std::string id;
         Rect rc;
+        Rect trackRc{}; // unclipped fader track rect for exact 0-100% drag mapping
         int index = -1;
         std::wstring appKey;
         bool enabled = true;
     };
 
+    struct MeterAnim {
+        float level = 0.0f;
+        float peakHold = 0.0f;
+        float holdTimer = 0.0f;
+        float smoothVol = 1.0f;
+        bool initialized = false;
+    };
+
     void PaintScene(Graphics& g, float w, float h, bool recordHits);
     void PaintTitleBar(Graphics& g, float w, bool recordHits);
-    void PaintSidebar(Graphics& g, Rect area, bool recordHits);
-    void PaintMixerArea(Graphics& g, Rect area, bool recordHits);
+    void PaintRackStrip(Graphics& g, Rect area, bool recordHits);
+    void PaintConsoleDesk(Graphics& g, Rect area, bool recordHits);
     void PaintToast(Graphics& g, float w, float h);
     void PaintQuickTour(Graphics& g, float w, float h, bool recordHits);
-    void DrawWaveMark(Graphics& g, float cx, float cy, float size);
-    void DrawMeterBar(Graphics& g, Rect rc, float peak, Color c0, Color c1);
-    void DrawSlider(Graphics& g, Rect rc, float val, Color fill, bool hovered);
 
-    void AddHit(bool record, const std::string& id, Rect rc, int index = -1, bool enabled = true, const std::wstring& appKey = L"");
+    void DrawConsoleMark(Graphics& g, float cx, float cy, float size);
+    void DrawHardwareSwitch(Graphics& g, Rect rc, float animT, Color activeColor);
+    void DrawHorizontalLedMeter(Graphics& g, Rect rc, float level, float peakHold, int segments);
+    void DrawVerticalLedMeter(Graphics& g, Rect rc, float level, float peakHold, int segments);
+    void DrawHorizontalFader(Graphics& g, Rect rc, float val, Color capColor, float hoverT);
+    void DrawVerticalFader(Graphics& g, Rect rc, float val, Color capColor, float hoverT);
+
+    void AddHit(bool record, const std::string& id, Rect rc, int index = -1, bool enabled = true,
+                const std::wstring& appKey = L"", Rect trackRc = {});
     const HitItem* HitAt(float x, float y) const;
-    void TriggerAction(const std::string& id, const std::wstring& appKey, float clickX);
-    void HandleDragAt(float x);
+    float HoverT(const std::string& id, int index = -1) const;
+    static std::string AnimKey(const std::string& id, int index);
+    void TriggerAction(const std::string& id, const std::wstring& appKey);
+    void HandleDragAt(float x, float y);
     AudioSessionInfo* FindSession(const std::wstring& appKey);
+
+    static bool StepMeterBallistics(MeterAnim& m, float targetLevel, float dt);
 
     void PollAudioStep();
     void ApplyRememberedVolumes();
@@ -92,24 +111,37 @@ private:
     ULONGLONG lastTickMs_ = 0;
 
     std::vector<HitItem> hits_;
-    Rect listViewport_{};
-    float scrollY_ = 0.0f;
-    float maxScroll_ = 0.0f;
+    Rect deskViewport_{};
+    float scrollX_ = 0.0f;
+    float scrollTargetX_ = 0.0f;
+    float maxScrollX_ = 0.0f;
     std::string hoverId_;
     int hoverIndex_ = -1;
     std::string pressedId_;
     std::wstring pressedAppKey_;
-    // Active slider dragging state (keyed by appKey to survive 65ms session re-sorting!)
     std::string dragId_;
     std::wstring dragAppKey_;
     Rect dragSliderRc_{};
 
+    // Hz-synced smooth animation states
+    std::unordered_map<std::string, float> hoverAnims_;
+    std::unordered_map<std::wstring, MeterAnim> appMeters_;
+    MeterAnim micMeter_{};
+    MeterAnim masterMeter_{};
+    float pillSwAnim_ = 1.0f;
+    float duckSwAnim_ = 1.0f;
+    float remSwAnim_ = 1.0f;
+    float toastAnim_ = 0.0f;
+    float tourFadeAnim_ = 0.0f;
+    Rect tourSpotCur_{};
+    bool tourSpotInit_ = false;
+
     std::wstring toastText_;
-    Color toastColor_ = Color::FromHex(0x38BDF8);
+    Color toastColor_ = Color::FromHex(0xE86A2C);
     ULONGLONG toastUntilTick_ = 0;
 
     int tourStep_ = -1;
-    Rect tourMicRc_{}, tourDuckRc_{}, tourMixerRc_{}, tourScaleRc_{};
+    Rect tourMicRc_{}, tourDuckRc_{}, tourDeskRc_{}, tourScaleRc_{};
 };
 
 }} // namespace echo::ui

@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(ECHO VERSION 1.0.0 LANGUAGES CXX)
+project(ECHO VERSION 1.1.0 LANGUAGES CXX RC)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -26,7 +26,8 @@ add_executable(ECHO WIN32 ${ECHO_SOURCES})
 target_compile_definitions(ECHO PRIVATE UNICODE _UNICODE)
 
 if(MSVC)
-    target_compile_options(ECHO PRIVATE /W3 /O2 /utf-8 /MT)
+    target_compile_options(ECHO PRIVATE /W3 /O2 /utf-8 /EHsc)
+    set_property(TARGET ECHO PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
     target_link_options(ECHO PRIVATE /MANIFEST:NO)
 else()
     target_compile_options(ECHO PRIVATE -O2 -Wall -Wextra -Wno-unused-parameter -Wno-missing-field-initializers -municode)

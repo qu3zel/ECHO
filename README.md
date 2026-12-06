@@ -39,8 +39,7 @@ Every day on Windows, people run into three tiny audio headaches:
   - Groups multi-process browser tabs cleanly, extracts real app icons, displays real-time peak meters, smooth interactive sliders, per-app Mute, and one-click **Pin Vol** so ECHO restores your preferred volume automatically.
 - **Master Output Monitor & System Tray:**
   - Hot-plug aware default speaker & microphone monitoring, Master Output slider + mute, single-instance guard, and quiet System Tray operation with a quick right-click control menu.
-- **Acoustic Studio Direct2D UI:**
-  - Per-Monitor V2 DPI-aware frameless window, **80%–130% live UI scaling**, instant **Turkish / English (`TR`/`EN`)** toggle, and a 4-step interactive Quick Tour (`?`).
+- **Tactile Hardware Mixing Console UI & Monitor-Hz Ballistic Meters:** Inspired by Dieter Rams / analog studio racks (matte powder-coated charcoal `#141517`, Braun signal orange `#E86A2C`, phosphor mint `#34C77B`, warm brass `#C8A252`). Features a 3-module top hardware rack (`Mic Sentinel`, `Auto-Ducker`, `Master Bus`) above real **vertical channel fader strips** with engraved scale ticks, machined fader caps, and 16-segment vertical LED VU meters with gravity peak-hold — all animated via **DWM VSync monitor-Hz pacing** (60–360 Hz, 0% CPU when idle), Per-Monitor V2 DPI scaling (**80%–130%**), instant **TR/EN** switching, and a 4-step Quick Tour (`?`).
 - **Headless CLI:**
   ```powershell
   ECHO.exe                         # Launch GUI + Mic Sentinel + System Tray

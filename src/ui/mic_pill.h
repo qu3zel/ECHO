@@ -1,4 +1,4 @@
-// ECHO — always-on-top floating Mic Sentinel status pill.
+// ECHO — always-on-top Matte Hardware Mic Sentinel pill (with Hz-synced ballistic LED meter).
 #pragma once
 #include "d2d_renderer.h"
 #include "../core/config.h"
@@ -16,6 +16,7 @@ public:
 
 protected:
     void OnPaint(Graphics& g) override;
+    bool OnAnimate(float dt) override;
     void OnMouseMove(float x, float y) override;
     void OnMouseLeave() override;
     void OnMouseDown(float x, float y, int) override;
@@ -27,8 +28,9 @@ private:
     bool available_ = false;
     bool muted_ = false;
     bool ducking_ = false;
-    float peak_ = 0.0f;
-    float lastPaintedPeak_ = -1.0f;
+    float targetPeak_ = 0.0f;
+    float smoothPeak_ = 0.0f;
+    float hoverAnim_ = 0.0f;
     Lang lang_ = Lang::En;
     Rect toggleRc_{};
     bool hoverToggle_ = false;

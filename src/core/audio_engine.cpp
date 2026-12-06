@@ -173,7 +173,7 @@ AudioSnapshot AudioEngine::Poll() {
             snap.master.muted = (m != FALSE);
             if (masterMeter_) {
                 float pk = 0.0f;
-                if (SUCCEEDED(masterMeter_->GetPeakValue(&pk))) snap.master.peak = Clamp01(pk);
+                if (SUCCEEDED(masterMeter_->GetPeakValue(&pk))) snap.master.peak = snap.master.muted ? 0.0f : Clamp01(pk);
             }
         } else {
             needRefresh = true;
